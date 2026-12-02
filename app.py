@@ -269,21 +269,41 @@ def halaman_prediksi(df: pd.DataFrame) -> None:
     st.title("Coba Prediksi Kategori Besok")
     wajib_ada("model_terbaik.joblib")
     model = muat_model()
-    st.write("Masukkan kondisi polutan hari ini dan kemarin, lalu model memperkirakan kategori ISPU besok. "
+    st.write("Pilih contoh atau isi sendiri kondisi polutan hari ini, lalu model memperkirakan kategori ISPU besok. "
              "Ini demonstrasi model; akurasinya terbatas (lihat halaman Hasil Model).")
 
-    median = df[POLUTAN].median()
-    c1, c2, c3 = st.columns(3)
+    # Contoh siap pakai: nilai tengah (median) polutan pada hari-hari berkategori tertentu
+    median_semua = df[POLUTAN].median()
+    median_kelas = df.groupby("kategori")[POLUTAN].median()
+
+    def nilai_awal(pilihan: str) -> dict:
+        peta = {"Contoh hari Baik": "BAIK", "Contoh hari Sedang": "SEDANG", "Contoh hari Tidak Sehat": "TIDAK SEHAT"}
+        sumber = median_kelas.loc[peta[pilihan]] if pilihan in peta and peta[pilihan] in median_kelas.index else median_semua
+        return {k: int(round(sumber[k])) for k in POLUTAN}
+
+    pilihan = st.radio("Mulai dari", ["Isi sendiri", "Contoh hari Baik", "Contoh hari Sedang", "Contoh hari Tidak Sehat"],
+                       horizontal=True)
+    awal = nilai_awal(pilihan)
+
+    c1, c2 = st.columns(2)
     stasiun = c1.selectbox("Stasiun", list(KODE_STASIUN))
     bulan_nama = c2.selectbox("Bulan hari ini", NAMA_BULAN, index=5)
 
-    kiri, kanan = st.columns(2)
-    kiri.markdown("**Hari ini (sub-indeks)**")
-    kanan.markdown("**Kemarin (sub-indeks)**")
-    hari_ini, kemarin = {}, {}
-    for k in POLUTAN:
-        hari_ini[k] = kiri.slider(LABEL[k] + " hari ini", 0, 200, int(median[k]), key=f"t_{k}")
-        kemarin[k] = kanan.slider(LABEL[k] + " kemarin", 0, 200, int(median[k]), key=f"k_{k}")
+    st.markdown("**Kondisi hari ini** (sub-indeks, umumnya 0 sampai 200)")
+    hari_ini = {}
+    kolom = st.columns(3)
+    for i, k in enumerate(POLUTAN):
+        hari_ini[k] = kolom[i % 3].number_input(LABEL[k], min_value=0, max_value=300, value=awal[k], step=1,
+                                                key=f"t_{k}_{pilihan}")
+
+    sama = st.checkbox("Anggap kondisi kemarin sama dengan hari ini", value=True)
+    kemarin = dict(hari_ini)
+    if not sama:
+        st.markdown("**Kondisi kemarin**")
+        kolom = st.columns(3)
+        for i, k in enumerate(POLUTAN):
+            kemarin[k] = kolom[i % 3].number_input(LABEL[k] + " kemarin", min_value=0, max_value=300, value=awal[k],
+                                                   step=1, key=f"k_{k}_{pilihan}")
 
     baris = {"kode_stasiun": KODE_STASIUN[stasiun], "bulan": NAMA_BULAN.index(bulan_nama) + 1}
     for k in POLUTAN:
@@ -293,7 +313,13 @@ def halaman_prediksi(df: pd.DataFrame) -> None:
 
     if st.button("Prediksi", type="primary"):
         prediksi = model.predict(X)[0]
-        st.subheader(f"Prediksi kategori besok: {prediksi}")
+        pesan = f"Prediksi kategori besok: **{prediksi}**"
+        if prediksi == "BAIK":
+            st.success(pesan)
+        elif prediksi == "SEDANG":
+            st.warning(pesan)
+        else:
+            st.error(pesan)
         if hasattr(model, "predict_proba"):
             peluang = pd.Series(model.predict_proba(X)[0], index=model.classes_).reindex(KELAS).fillna(0)
             fig, ax = plt.subplots(figsize=(5, 2.5))
@@ -301,6 +327,7 @@ def halaman_prediksi(df: pd.DataFrame) -> None:
             ax.set_xlim(0, 100)
             ax.set_xlabel("Peluang (%)")
             tampil(fig)
+        st.caption("Peluang dihitung model dari pola data lampau dan bukan kepastian. Jangan dipakai sebagai satu-satunya dasar keputusan.")
 
 
 # ---------------------------------------------------------------
